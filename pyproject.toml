@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "csc138-helpers"
+version = "0.1.0"
+description = "Notebook helpers and notebook builder for CSC 138 (Intro to Scripting with Python, SUNY Orange), built on stanfordkarel-notebooks."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "stanfordkarel-notebooks @ git+https://github.com/akennis/stanfordkarel-notebooks.git",
+]
+
+[project.optional-dependencies]
+build = ["nbformat", "nbclient", "ipykernel"]
+
+[project.scripts]
+csc138-build = "csc138_helpers.build:cli"
+
+[tool.setuptools.packages.find]
+include = ["csc138_helpers*"]
