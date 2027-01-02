@@ -1,10 +1,10 @@
 """Notebook helpers: load_notebook(...), show_goal(key) and run(main, key).
 
 Everything Karel-related comes from the stanfordkarel-notebooks library:
-animations from run_karel_program(), and goals from a *sealed* reference
-solution (stanfordkarel.sealed_program) embedded in the notebook, so the
-solution's source is not visible. run() checks a student's program by running
-it and the sealed solution headlessly and comparing the final worlds.
+animations from run_karel_program(), and goals from a *sealed* reference solution
+(stanfordkarel.sealed_program) embedded in the notebook, so the solution's
+source is not visible. run() runs a student's program once, animates that run,
+and compares its final world with the sealed solution's (run headlessly).
 """
 import contextlib as _contextlib
 import io as _io
@@ -33,6 +33,12 @@ def load_notebook(worlds, check=None, goals=None):
 
 def _cell_size(worlds):
     return 40 if len(worlds) == 1 else 32
+
+
+def _animate(main, world, cell_size):
+    """Run main() once on a world, showing the animation: its final state, or None if it crashed."""
+    karel = run_karel_program(world_text=world, main_func=main, cell_size=cell_size, speed=70)
+    return state(karel) if karel.finished else None
 
 
 def _final_state(main, world):
@@ -88,8 +94,7 @@ def show_goal(key):
     for i, world in enumerate(worlds):
         if len(worlds) > 1:
             print("Goal, world %d of %d" % (i + 1, len(worlds)))
-        run_karel_program(world_text=world, main_func=_load_sealed_main(_GOALS[key]),
-                          cell_size=_cell_size(worlds), speed=70)
+        _animate(_load_sealed_main(_GOALS[key]), world, _cell_size(worlds))
 
 
 def run(main, key):
@@ -107,11 +112,9 @@ def run(main, key):
     for i, world in enumerate(worlds):
         if len(worlds) > 1:
             print("World %d of %d" % (i + 1, len(worlds)))
-        run_karel_program(world_text=world, main_func=main,
-                          cell_size=_cell_size(worlds), speed=70)
+        final = _animate(main, world, _cell_size(worlds))  # the run that is checked
         if not checking:
             continue
-        final = _final_state(main, world)
         if final is None:
             print("\u274c Karel stopped with an error (see the message above).")
             continue
