@@ -1,12 +1,10 @@
-"""Student-facing helpers: load_notebook(...), show_goal(key) and run(main, key).
+"""Notebook helpers: load_notebook(...), show_goal(key) and run(main, key).
 
 Everything Karel-related comes from the stanfordkarel-notebooks library:
 animations from run_karel_program(), and goals from a *sealed* reference
 solution (stanfordkarel.sealed_program) embedded in the notebook, so the
 solution's source is not visible. run() checks a student's program by running
-it and the sealed solution headlessly and comparing the final worlds. The
-teacher tools import state() and differences() from here, so students and the
-grader judge a world the same way.
+it and the sealed solution headlessly and comparing the final worlds.
 """
 import contextlib as _contextlib
 import io as _io
