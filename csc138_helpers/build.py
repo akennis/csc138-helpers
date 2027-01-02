@@ -28,6 +28,7 @@ DEFAULT_STARTER = "def main():\n    pass  # replace this line with your code\n"
 CRASH = "An error occurred during program execution"
 CELL_TIMEOUT = 60  # seconds
 DEF_SESSION = 2  # helper functions are taught from this session on
+LOOP_SESSION = 5  # while (the only loop that can run forever) is taught from this session on
 EXAM_RULES = [
     "You have 100 minutes. Work alone.",
     "No AI tools of any kind. Before you start, turn off Colab's AI code completion: "
@@ -53,10 +54,12 @@ def _text(text: str) -> str:
 
 
 def _check(check) -> list[str]:
+    """The aspects run() compares. Colors are always among them: a solution that
+    never paints leaves no colors, so this only catches a program that paints."""
     check = list(check or ASPECTS)
     if set(check) - set(ASPECTS):
         raise BuildError(f"check may only name {ASPECTS}, got {check}")
-    return check
+    return check if "colors" in check else [*check, "colors"]
 
 
 def md(text):
@@ -83,7 +86,14 @@ def problem(key, title, points, prompt, worlds, solution, starter=None, check=No
 
 def load_spec(path: Path) -> dict:
     names = {f.__name__: f for f in (md, example, tryit, problem)}
-    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), names)  # noqa: S102
+    try:
+        exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), names)  # noqa: S102
+    except BuildError:
+        raise
+    except SyntaxError as exc:
+        raise BuildError(f"{path.name} line {exc.lineno}: {exc.msg}") from exc
+    except Exception as exc:
+        raise BuildError(f"{path.name}: {type(exc).__name__}: {exc}") from exc
     spec = {k: names.get(k) for k in ("KIND", "SESSION", "TITLE", "INTRO", "CELLS")}
     if spec["KIND"] not in KINDS:
         raise BuildError(f"KIND must be one of {KINDS}")
@@ -112,26 +122,38 @@ def _student_text(kind: str, n: int) -> str:
                 "changes are kept. Then run the setup cell below (click ▶ to its left and wait "
                 "for *Karel is ready*). After that, run each code cell from top to bottom, "
                 "read the code, and watch Karel. You can change any example and run it again. "
-                "**Try it** cells check your work: ✅ means Karel reached the goal. If a cell "
-                "keeps running and never finishes, click the ■ stop button at its left: your "
-                "program has an endless loop.")
+                "**Try it** cells check your work: ✅ means Karel reached the goal."
+                + (" If a cell keeps running and never finishes, click the ■ stop button at "
+                   "its left: your program has an endless loop." if n >= LOOP_SESSION else ""))
     helpers = "Write any helper functions in the same cell, above `main()`. " if n >= DEF_SESSION else ""
     return ("**Lab instructions**\n\n"
             "1. Choose **File → Save a copy in Drive** and work in your copy.\n"
             "2. Run the setup cell below (▶, then wait for *Karel is ready*). Run it again "
             "whenever you reopen the notebook.\n"
             "3. Solve each problem in its code cell and run the cell. The animation shows "
-            "your program; ✅ means Karel matched the goal on every world. If a cell "
-            "never finishes, click its ■ stop button: the program has an endless loop.\n"
+            "your program; ✅ means Karel matched the goal on every world."
+            + (" If a cell never finishes, click its ■ stop button: the program has an "
+               "endless loop." if n >= LOOP_SESSION else "") + "\n"
             f"4. {helpers}Leave the `run(main, ...)` line at the bottom of each cell as it is.\n"
             "5. To submit, choose **File → Download → Download .ipynb** and upload that "
             "one file to the lab assignment in Brightspace.\n\n"
             "Try each problem on your own first, without AI help.")
 
 
-def _checked(check: list[str], verb: str = "Checked") -> str:
+def _checked(cell: dict, verb: str = "Checked") -> str:
+    """The line under a prompt saying what is checked.
+
+    Colors are always checked, but they are named only when the solution paints:
+    otherwise the check can only catch a program that paints, and naming colors
+    would mention something the prompt never does.
+    """
+    check = cell["check"]
+    if "paint_corner" not in cell["solution"]:
+        check = [a for a in check if a != "colors"]
     if set(check) == set(ASPECTS):
         return f"{verb}: beepers, Karel's final corner and direction, and corner colors."
+    if set(check) == {"beepers", "position", "direction"}:
+        return f"{verb}: beepers, and Karel's final corner and direction."
     words = {"beepers": "beepers", "position": "Karel's final corner",
              "direction": "Karel's final direction", "colors": "corner colors"}
     return f"{verb}: " + ", ".join(words[a] for a in check) + " (nothing else matters)."
@@ -188,11 +210,11 @@ def build_notebook(spec: dict, goals: bool):
             cells.append(shown(f'{c["code"].rstrip()}\n\n\nrun(main, "{key}")', c["expect_error"]))
         else:
             if t == "tryit":
-                text = f"### ✏️ Try it\n\n{c['prompt']}\n\n*{_checked(c['check'])}*"
+                text = f"### ✏️ Try it\n\n{c['prompt']}\n\n*{_checked(c)}*"
                 head = "# Try it: write your code below, then run this cell."
             else:
                 text = (f"## Problem {key[1:]} · {c['title']} ({c['points']} points)\n\n"
-                        f"{c['prompt']}\n\n*{_checked(c['check'], 'Checked' if goals else 'Graded on')}*")
+                        f"{c['prompt']}\n\n*{_checked(c, 'Checked' if goals else 'Graded on')}*")
                 head = (f"# Problem {key[1:]}: write your code below"
                         + (" (helper functions go above main)" if n >= DEF_SESSION else "")
                         + ", then run this cell.")
@@ -281,10 +303,35 @@ def run_notebook(nb, folder: Path) -> list[str]:
 
 
 # ─────────────────────────────── main ───────────────────────────────────────
+def _repeated_worlds(spec: dict, path: Path) -> list[str]:
+    """Worlds this spec shares with the session's other specs or the previous
+    session's (they should differ)."""
+    def worlds(s: dict) -> dict[str, str]:
+        return {" ".join(w.split()): c["key"] for c in s["CELLS"] for w in c.get("worlds", [])}
+
+    previous = path.parent.parent / f"s{spec['SESSION'] - 1:02d}"
+    others = sorted(path.parent.glob("*.py")) + sorted(previous.glob("*.py"))
+    mine, found = worlds(spec), []
+    for other in others:
+        if other == path or other.stem not in KINDS:
+            continue
+        try:
+            theirs = worlds(load_spec(other))
+        except Exception as exc:  # noqa: BLE001  (a half-written spec mustn't block this build)
+            found.append(f"couldn't read {other.name} to compare worlds: {exc}")
+            continue
+        where = other.name if other.parent == path.parent else f"{other.parent.name}/{other.name}"
+        found += [f"{mine[w]} uses the same world as {where} {theirs[w]}"
+                  for w in mine.keys() & theirs.keys()]
+    return found
+
+
 def build(path: Path) -> Path:
     import nbformat  # noqa: PLC0415
 
     spec = load_spec(path)
+    for warning in _repeated_worlds(spec, path):
+        print(f"warning: {warning}")
     kind, n = spec["KIND"], spec["SESSION"]
     folder = f"s{n:02d}"
     if path.parent.name != folder or path.parent.parent.name != "csc138-teach":
